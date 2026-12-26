@@ -3,15 +3,31 @@
 > **Integrated project** — Web Programming (WP1) + System Security (SEC-PRJ-2_23)  
 > Platform: Raspberry Pi · Docker · Python/Flask · SQLite
 
-## Repository Description
+## When should a connected device be allowed to read a file?
 
-Academic Raspberry Pi captive-portal project using Flask and SQLite for device registration and administration. A two-node Docker demo models federated key-shard exchange and simulates encrypted storage with an AES-GCM marker; a separate script documents LUKS partition setup on Raspberry Pi.
+I built a Flask and SQLite portal to register devices, manage user access and record file operations. A separate two-node Docker demo models how storage availability depends on peer participation. The portal checks account, device and storage state before serving a file.
 
-## Repository Topics
+[Access-control tests](tests/test_access.py) | [HTTP routes](backend/app.py) | [Federation model](backend/federation.py)
 
-`raspberry-pi`, `captive-portal`, `flask`, `python`, `docker`, `sqlite`, `cybersecurity`, `federation`, `edge-computing`, `luks`, `filesystem-encryption`, `iot-security`
+### Repeat the six policy checks
 
----
+From the repository root in an isolated Python 3.11+ environment, run:
+
+```sh
+python -m pip install -r backend/requirements.txt
+python -B -m unittest discover -s tests -v
+```
+
+| Scenario | Expected observation |
+| --- | --- |
+| Guest or logged-out session | Both file endpoints redirect to sign-in |
+| Active account, authorized device and mounted store | Listing and download return 200 and each adds an audit record |
+| Store unavailable | Both return 503 with no successful file event |
+| Admin revokes and restores a device | Both change from 403 to 200 after restoration |
+| Ordinary user attempts an admin action | Redirect and unchanged device authorization |
+| Admin deactivates the account | Both file endpoints return 403 |
+
+Each test uses a fresh temporary database and a small sample file. Flask handles requests in process. Mount state is mocked and the federation worker stays offline. The checks cover application behaviour only. They do not measure Wi-Fi isolation, identify the physical client, verify disk encryption or assess production security. Treat the demo as a local teaching environment.
 
 ## Overview
 
@@ -32,12 +48,12 @@ Raspberry Pi  ─── iptables DNAT ──►  Captive Portal (Flask :5000)
                          Register /        Admin
                           Login             Panel
                               │
-                    Authorised MAC ──► internet (eth0)
+                    Authorised MAC recorded in SQLite
                               │
                   Federation Agent ──► neighbouring nodes
                               │         (shard exchange)
                               ▼
-                   LUKS Secure Partition mounted
+                   Simulated store ready (Docker)
 ```
 
 ---
@@ -47,7 +63,7 @@ Raspberry Pi  ─── iptables DNAT ──►  Captive Portal (Flask :5000)
 ```
 Captive_Portal/
 ├── README.md
-├── instructions.txt           # step-by-step setup guide
+├── tests/test_access.py       # isolated Flask policy checks
 ├── docker-compose.yml         # two-node demo (portal + neighbour)
 │
 ├── backend/
@@ -94,7 +110,7 @@ Captive_Portal/
 | Trusted neighbour communication | `federation_nodes` DB table; only `is_trusted=1` nodes can exchange shards |
 | Docker container-based | `Dockerfile` + `docker-compose.yml` (two-node setup) |
 | MPU / Raspberry Pi | Tested on Raspberry Pi OS Bookworm; scripts use `cryptsetup`, `hostapd` |
-| Key splitting | XOR N-of-N scheme (Shamir k-of-n noted for production) |
+| Key splitting | XOR N-of-N demo. No Shamir threshold implementation. |
 
 ---
 
@@ -175,8 +191,7 @@ sudo bash scripts/mount_secure_fs.sh create
 - **Sessions** use Flask's signed cookie with a randomly generated `SECRET_KEY`.
 - **MAC spoofing** is a known limitation of MAC-based captive portals; combine
   with WPA2 credentials for higher assurance.
-- **Key shards** are XOR-split (N-of-N); for production use Shamir's Secret
-  Sharing (k-of-N threshold) so a single offline neighbour does not block boot.
+- **Key shards** are XOR-split (N-of-N); all shares are needed. Shamir threshold sharing is a possible extension only.
 - **TLS**: the Flask server should be placed behind an nginx reverse proxy with
   a self-signed or Let's Encrypt certificate for HTTPS.
 - **Production** `SECRET_KEY` and `ADMIN_PASSWORD` must be changed via environment
