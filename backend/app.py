@@ -53,11 +53,37 @@ DATABASE = os.environ.get("DATABASE", "/data/db/portal.db")
 NODE_ID = os.environ.get("NODE_ID", "node-1")
 NEIGHBOUR_ENV = os.environ.get("NEIGHBOR_NODES", "")
 
-federation = FederationAgent(
-    node_id=NODE_ID,
-    data_dir=os.environ.get("DATA_DIR", "/data"),
-    neighbor_addresses=NEIGHBOUR_ENV.split(",") if NEIGHBOUR_ENV else [],
-)
+VOLUME_LAB = os.getenv("PORTAL_VOLUME_LAB") == "1"
+
+
+class VolumeStatus:
+    def get_status(self):
+        mounted = False
+        try:
+            mapper = Path("/dev/mapper/portal-quorum-lab")
+            mounted = (_SECURE_DIR.is_mount() and mapper.is_block_device()
+                       and mapper.stat().st_rdev == _SECURE_DIR.stat().st_dev)
+        except OSError:
+            pass
+        return dict(node_id=NODE_ID, is_mounted=mounted, shards_collected=0,
+                    neighbours=[], has_master_key=False)
+
+
+if VOLUME_LAB:
+    if not os.getenv("ADMIN_PASSWORD"):
+        raise RuntimeError("Set a unique lab administrator password")
+    federation = VolumeStatus()
+
+    @app.before_request
+    def disable_demo_exchange():
+        if request.path.startswith("/federation/") and request.endpoint != "federation_mount_status":
+            return jsonify(error="Demo exchange disabled"), 404
+else:
+    federation = FederationAgent(
+        node_id=NODE_ID,
+        data_dir=os.environ.get("DATA_DIR", "/data"),
+        neighbor_addresses=NEIGHBOUR_ENV.split(",") if NEIGHBOUR_ENV else [],
+    )
 
 # ── Database helpers ───────────────────────────────────────────────────────
 
@@ -455,7 +481,8 @@ def api_status():
 
 # ── Secure File API ────────────────────────────────────────────────────────
 
-_SECURE_DIR = Path(os.environ.get("DATA_DIR", "/data")) / "secure_store"
+_SECURE_DIR = (Path("/var/lib/portal-quorum-lab/secure_store") if VOLUME_LAB else
+               Path(os.environ.get("DATA_DIR", "/data")) / "secure_store")
 
 
 def _validate_secure_file_access() -> tuple[sqlite3.Row | None, sqlite3.Row | None, tuple[dict, int] | None]:
@@ -636,7 +663,8 @@ def _log_access(db, identifier: str, action: str, ip: str) -> None:
 
 if __name__ == "__main__":
     init_db()
-    threading.Thread(target=federation.bootstrap, daemon=True).start()
+    if not VOLUME_LAB:
+        threading.Thread(target=federation.bootstrap, daemon=True).start()
     port = int(os.environ.get("PORT", 5000))
     debug = os.environ.get("FLASK_ENV") == "development"
-    app.run(host="0.0.0.0", port=port, debug=debug)
+    app.run(host="127.0.0.1" if VOLUME_LAB else "0.0.0.0", port=port, debug=debug and not VOLUME_LAB)
