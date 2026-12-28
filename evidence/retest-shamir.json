@@ -1,0 +1,66 @@
+[
+  {
+    "scheme": "shamir",
+    "block": 0,
+    "mask": 1,
+    "opened": false,
+    "fetch_ms": 660.373,
+    "request_ms": 518.204
+  },
+  {
+    "scheme": "shamir",
+    "block": 0,
+    "mask": 5,
+    "opened": true,
+    "fetch_ms": 340.664,
+    "request_ms": 2462.635
+  },
+  {
+    "scheme": "shamir",
+    "block": 0,
+    "mask": 0,
+    "opened": false,
+    "fetch_ms": 0.002,
+    "request_ms": 479.31
+  },
+  {
+    "scheme": "shamir",
+    "block": 0,
+    "mask": 3,
+    "opened": true,
+    "fetch_ms": 460.139,
+    "request_ms": 2467.74
+  },
+  {
+    "scheme": "shamir",
+    "block": 0,
+    "mask": 4,
+    "opened": false,
+    "fetch_ms": 0.036,
+    "request_ms": 492.283
+  },
+  {
+    "scheme": "shamir",
+    "block": 0,
+    "mask": 7,
+    "opened": true,
+    "fetch_ms": 393.88,
+    "request_ms": 2734.025
+  },
+  {
+    "scheme": "shamir",
+    "block": 0,
+    "mask": 6,
+    "opened": true,
+    "fetch_ms": 34.405,
+    "request_ms": 2473.443
+  },
+  {
+    "scheme": "shamir",
+    "block": 0,
+    "mask": 2,
+    "opened": false,
+    "fetch_ms": 126.412,
+    "request_ms": 467.256
+  }
+]

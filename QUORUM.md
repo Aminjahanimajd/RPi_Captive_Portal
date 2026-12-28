@@ -23,3 +23,9 @@ The test client supplies a fixture device header. Deploying beyond loopback requ
 5. Check filesystem mount options and the known fixture. Run the loopback probe unprivileged from the repository root. Stop the probe, close the volume, and verify the snapshot digest again.
 
 This recovers the encrypted file snapshot only. The primary's mutable portal database, sessions and device revocations are separate. A production failover design would also need synchronized identity state, a freshness policy, fencing and a trusted recovery authority. Never serve a stale authorization database as a substitute for the live one.
+
+### Two-board recovery check
+
+A [fresh pass over the eight holder combinations](evidence/retest-shamir.json) on the primary opened the volume for all four combinations containing at least two shares. The other four stayed locked. The [standby trial](evidence/standby-check.json) copied the closed lab image and its manifest to the second Pi. An incorrect trusted digest was rejected. Using only holder 2 and the operator share, the second Pi opened the snapshot read-only three times. Elapsed times of 8.743, 3.578 and 3.542 seconds include command transport, verification and mounting. They exclude snapshot transfer and HTTP checks. Three attempts on one snapshot do not estimate a service recovery deadline.
+
+The loopback probe read the fixture after registration, received HTTP 403 after revocation and again after login, and regained access after explicit authorization. With the volume closed the read returned 503. The fingerprint remained unchanged. This used a fixture, temporary identity state and a simulated device identity. The primary stayed powered. No Wi-Fi admission, physical outage or automatic failover is claimed.

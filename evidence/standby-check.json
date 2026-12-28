@@ -1,0 +1,13 @@
+{
+  "mask": 6,
+  "opens": 3,
+  "verified_hash": true,
+  "incorrect_digest_rejected": true,
+  "readonly": true,
+  "registered_read_revoke_relogin": true,
+  "restore_seconds": [
+    8.743,
+    3.578,
+    3.542
+  ]
+}
