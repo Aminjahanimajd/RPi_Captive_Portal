@@ -11,7 +11,7 @@ from snapshot_reader import LIMIT, valid
 
 
 def fetch(host, name):
-    return subprocess.run(
+    with subprocess.Popen(
         [
             "ssh",
             "-T",
@@ -21,12 +21,25 @@ def fetch(host, name):
             host,
             "python3 -I /opt/portal/snapshot_reader.py",
         ],
-        input=json.dumps(name).encode() + b"\n",
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        timeout=4,
-        check=True,
-    ).stdout
+    ) as proc:
+        watchdog = threading.Timer(4, proc.kill)
+        watchdog.start()
+        try:
+            proc.stdin.write(json.dumps(name).encode() + b"\n")
+            proc.stdin.close()
+            data = proc.stdout.read(LIMIT + 1)
+            if len(data) > LIMIT:
+                raise OSError("Oversize storage response")
+            if proc.wait(timeout=4):
+                raise OSError("Read failed")
+            return data
+        finally:
+            watchdog.cancel()
+            if proc.poll() is None:
+                proc.kill()
 
 
 class ReadPool:

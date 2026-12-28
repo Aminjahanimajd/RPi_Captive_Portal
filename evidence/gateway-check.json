@@ -1,0 +1,25 @@
+{
+  "checks": [
+    {
+      "step": "primary unreachable",
+      "http": 200
+    },
+    {
+      "step": "revoked",
+      "http": 403
+    },
+    {
+      "step": "reauthorized",
+      "http": 200
+    },
+    {
+      "step": "primary unreachable, standby closed",
+      "http": 503
+    }
+  ],
+  "log": [
+    "register",
+    "standby_read",
+    "standby_read"
+  ]
+}

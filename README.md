@@ -1,6 +1,6 @@
 # WiFi Captive Portal with Federated Filesystem Security
 
-[Physical LUKS2 recovery study](evidence/README.md) · [Lab setup](QUORUM.md) · [80 recovery trials](evidence/recovery.csv)
+[Physical LUKS2 recovery study](evidence/README.md) · [Lab setup and automatic read failover](QUORUM.md) · [80 recovery trials](evidence/recovery.csv)
 
 In the separate hardware experiment, any two of three Shamir shares unlocked the test image in 15/15 two-holder trials. The 3-of-3 XOR baseline opened in 0/15. The original Docker demonstration still uses a simulated storage marker.
 

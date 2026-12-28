@@ -41,3 +41,9 @@ A single Flask gateway owns the SQLite account, device authorization and audit s
 5. The catalog lists approved flat filenames, not storage health. A download tries the primary, then the standby on unavailability or digest mismatch. A matching file is served only while the same policy remains valid. The audit log identifies primary_read and standby_read. A missing or expired policy or no valid copy returns 503. Files are limited to 2 MiB each and four concurrent reads per gateway process. Each SSH command has a four-second timeout.
 
 This route supports immutable file reads only. It does not replicate mutable files, admit Wi-Fi clients, or keep the gateway available through its own outage. The helper requires a read-only mount of the expected mapper. All encrypted volume operations remain outside the web process.
+
+### Live fallback check
+
+The [HTTP and audit outcomes](evidence/gateway-check.json) were collected using a Flask test client, a laptop gateway and a Pi 4 standby. The primary SSH endpoint was unreachable. An independently provisioned LUKS2 image on the standby held the approved six-byte fixture. Its read-only mount was verified by the storage helper. The gateway used an existing host-key-checked SSH session for the helper and a timed TCP check for the unreachable primary. A separate subprocess test exercised the adapter with a fixture command, including oversized output and nonzero exit. The default OpenSSH deployment was not tested end to end. The client identity was a fixture.
+
+The standby served an authorized download (200), refused the revoked device (403), served it after explicit reauthorization (200), and returned unavailable after the standby volume closed (503). Both successful downloads were logged as standby reads. This tests the fallback and authorization path. It does not time an automatic transition between two running production services.

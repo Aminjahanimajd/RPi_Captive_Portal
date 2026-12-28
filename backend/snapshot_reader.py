@@ -20,7 +20,8 @@ def valid(name):
 def read(name):
     if not valid(name) or not MAPPER.is_block_device() or not ROOT.is_mount():
         raise ValueError("Invalid snapshot")
-    with (ROOT / name).open(
+    with open(
+        ROOT / name,
         "rb",
         opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK),
     ) as f:
