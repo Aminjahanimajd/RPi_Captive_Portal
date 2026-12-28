@@ -73,6 +73,16 @@ def probe(expected):
                         == 200
                     )
                     assert read().status_code == code
+                    if action == "revoke":
+                        client.get(url + "/logout", timeout=4)
+                        response = client.post(
+                            url + "/portal/login",
+                            data={"username": "student", "password": password},
+                            allow_redirects=False,
+                            timeout=5,
+                        )
+                        assert response.status_code == 302
+                        assert read().status_code == 403
             print("verified", expected)
         finally:
             server.shutdown()

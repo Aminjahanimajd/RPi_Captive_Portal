@@ -142,7 +142,10 @@ def login_required(f):
 def admin_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        if "user_id" not in session or session.get("role") != "admin":
+        if session.get("role") != "admin" or not get_db().execute(
+            "SELECT 1 FROM users WHERE id = ? AND role = 'admin' AND is_active = 1",
+            (session.get("user_id"),),
+        ).fetchone():
             flash("Administrator access required.", "error")
             return redirect(url_for("portal"))
         return f(*args, **kwargs)
@@ -170,6 +173,8 @@ def register():
     email = request.form.get("email", "").strip()
     mac = _get_client_mac(request)
 
+    if VOLUME_LAB and not mac:
+        return jsonify(error="Device identity required"), 403
     if not username or not password:
         flash("Username and password are required.", "error")
         return redirect(url_for("portal"))
@@ -187,10 +192,15 @@ def register():
         (username, generate_password_hash(password), email or None, mac),
     ).lastrowid
 
-    _upsert_device(db, mac, request.remote_addr, user_id)
+    if mac and db.execute("SELECT 1 FROM devices WHERE mac_address=?", (mac,)).fetchone():
+        db.rollback()
+        flash("Device already registered. Contact the administrator.", "error")
+        return redirect(url_for("portal"))
+    _upsert_device(db, mac, request.remote_addr, user_id, enroll=True)
     _log_access(db, mac or request.remote_addr, "register", request.remote_addr)
     db.commit()
 
+    session.clear()
     session.update({"user_id": user_id, "username": username, "role": "user"})
     flash(f"Welcome, {username}! You are now connected.", "success")
     return redirect(url_for("dashboard"))
@@ -215,6 +225,7 @@ def login():
     _log_access(db, mac or request.remote_addr, "login", request.remote_addr)
     db.commit()
 
+    session.clear()
     session.update({"user_id": user["id"], "username": user["username"], "role": user["role"]})
     return redirect(url_for("admin") if user["role"] == "admin" else url_for("dashboard"))
 
@@ -235,6 +246,9 @@ def dashboard():
     db = get_db()
     user = db.execute("SELECT * FROM users WHERE id = ?", (session["user_id"],)).fetchone()
     device = None
+    if user is None or not user["is_active"]:
+        session.clear()
+        return redirect(url_for("portal"))
     if user["mac_address"]:
         device = db.execute(
             "SELECT * FROM devices WHERE mac_address = ?", (user["mac_address"],)
@@ -299,7 +313,7 @@ def delete_user(user_id):
         return jsonify({"error": "User not found"}), 404
     if user["role"] == "admin":
         return jsonify({"error": "Cannot delete the admin account"}), 400
-    db.execute("UPDATE devices SET user_id = NULL WHERE user_id = ?", (user_id,))
+    db.execute("UPDATE devices SET user_id = NULL, is_authorized = 0 WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
     db.commit()
     return jsonify({"status": "ok"})
@@ -507,17 +521,27 @@ def _validate_secure_file_access() -> tuple[sqlite3.Row | None, sqlite3.Row | No
     if not federation.get_status()["is_mounted"]:
         return None, None, ({"error": "Secure partition is not mounted"}, 503)
 
-    mac = user["mac_address"] or _get_client_mac(request)
+    mac = _get_client_mac(request)
+    if user["mac_address"] and user["mac_address"] != mac:
+        return None, None, ({"error": "Device mismatch"}, 403)
     if not mac:
         return None, None, ({"error": "No device associated with this account"}, 403)
 
     device = db.execute(
         "SELECT * FROM devices WHERE mac_address = ?", (mac,)
     ).fetchone()
-    if not device or not device["is_authorized"]:
+    if not device or device["user_id"] != user["id"] or not device["is_authorized"]:
         return None, None, ({"error": "Device is not authorised"}, 403)
 
     return user, device, None
+
+
+@app.after_request
+def protect_file_responses(response):
+    if request.path.startswith("/api/files"):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.route("/api/files")
@@ -534,10 +558,20 @@ def list_secure_files():
     if error:
         return jsonify(error[0]), error[1]
 
-    def _tree(directory: Path) -> list:
+    remaining = 2000
+
+    def _tree(directory: Path, depth=0) -> list:
+        nonlocal remaining
+        if depth > 24:
+            raise OverflowError
         entries = []
         try:
-            for item in sorted(directory.iterdir()):
+            for item in directory.iterdir():
+                remaining -= 1
+                if remaining < 0:
+                    raise OverflowError
+                if item.is_symlink():
+                    continue
                 if item.name.startswith("."):
                     continue  # skip hidden marker files
                 if item.is_dir():
@@ -545,7 +579,7 @@ def list_secure_files():
                         {
                             "name": item.name,
                             "type": "directory",
-                            "children": _tree(item),
+                            "children": _tree(item, depth + 1),
                         }
                     )
                 elif item.is_file():
@@ -557,14 +591,19 @@ def list_secure_files():
                             "path": str(item.relative_to(_SECURE_DIR)),
                         }
                     )
-        except PermissionError:
+        except FileNotFoundError:
             pass
-        return entries
+        return sorted(entries, key=lambda x: x["name"])
 
     db = get_db()
     _log_access(db, device["mac_address"], "secure_list", request.remote_addr)
     db.commit()
-    return jsonify({"files": _tree(_SECURE_DIR), "node_id": NODE_ID})
+    try:
+        return jsonify({"files": _tree(_SECURE_DIR), "node_id": NODE_ID})
+    except OverflowError:
+        return jsonify(error="Directory exceeds listing limit"), 413
+    except OSError:
+        return jsonify(error="Storage unavailable"), 503
 
 
 @app.route("/api/files/<path:filepath>")
@@ -592,7 +631,12 @@ def get_secure_file(filepath: str):
         clean_rel = filepath.lstrip("/")
         if not clean_rel:
             return jsonify({"error": "File not found"}), 404
-        candidate = (secure_root / clean_rel).resolve()
+        candidate = secure_root
+        for part in Path(clean_rel).parts:
+            candidate = candidate / part
+            if candidate.is_symlink():
+                raise ValueError
+        candidate = candidate.resolve()
         # relative_to() raises ValueError if candidate escapes secure_root.
         # Capturing its return value lets us reconstruct a path from validated
         # components only, keeping static-analysis tools happy.
@@ -636,18 +680,20 @@ def _get_client_mac(req) -> str | None:
     return None
 
 
-def _upsert_device(db, mac, ip: str, user_id: int) -> None:
-    """Insert or update a device record and mark it as authorised."""
+def _upsert_device(db, mac, ip: str, user_id: int, *, enroll=False) -> None:
+    """Only registration enrolls a device. Login preserves ownership and revocation."""
     if not mac:
+        return
+    if not enroll:
+        db.execute(
+            "UPDATE devices SET ip_address=?, last_seen=CURRENT_TIMESTAMP "
+            "WHERE mac_address=? AND user_id=?", (ip, mac, user_id)
+        )
         return
     db.execute(
         """INSERT INTO devices (mac_address, ip_address, user_id, is_authorized)
            VALUES (?, ?, ?, 1)
-           ON CONFLICT(mac_address) DO UPDATE SET
-               ip_address   = excluded.ip_address,
-               user_id      = excluded.user_id,
-               is_authorized = 1,
-               last_seen    = CURRENT_TIMESTAMP""",
+           ON CONFLICT(mac_address) DO NOTHING""",
         (mac, ip, user_id),
     )
 

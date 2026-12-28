@@ -94,3 +94,38 @@ class PortalAccess(unittest.TestCase):
         result = self.admin.post(f"/admin/users/{user[0]}/toggle")
         self.assertEqual(result.get_json()["is_active"], 0)
         self.assert_access(403)
+
+    def test_revocation_survives_new_login(self):
+        self.register()
+        self.sign_in_admin()
+        self.admin.post(f"/admin/devices/{MAC}/revoke")
+        self.client.get("/logout")
+        self.client.post("/portal/login",data={"username":"student","password":self.password},
+                         headers={"X-Client-MAC":MAC})
+        self.assert_access(403)
+
+    def test_file_response_is_private(self):
+        self.register()
+        with self.client.get("/api/files/reading.txt",headers={"X-Client-MAC":MAC}) as response:
+            self.assertTrue(response.cache_control.no_store)
+
+    def test_device_ownership_is_stable(self):
+        self.register()
+        other = self.app.test_client()
+        result = other.post("/portal/register",headers={"X-Client-MAC":MAC},
+                            data={"username":"other","password":self.password})
+        self.assertTrue(result.location.endswith("/portal"))
+        self.assert_access(200)
+
+    def test_inactive_admin_session_loses_privilege(self):
+        self.sign_in_admin()
+        with self.app.app_context():
+            db = self.get_db()
+            db.execute("UPDATE users SET is_active=0 WHERE username='owner'")
+            db.commit()
+        self.assertEqual(self.admin.get("/admin").status_code,302)
+
+    def test_account_device_match(self):
+        self.register()
+        result = self.client.get("/api/files",headers={"X-Client-MAC":"02:00:00:00:00:03"})
+        self.assertEqual(result.status_code,403)
