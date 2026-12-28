@@ -6,3 +6,4 @@ Use disposable Linux lab data only. Install requirements-lab.txt in a virtual en
 - Run backend/app.py unprivileged with PORTAL_VOLUME_LAB=1, unique ADMIN_PASSWORD, separate writable DATABASE path and loopback SSH tunnel. The legacy peer endpoints are disabled. Verify locked access, authorized access after recovery, revocation and relocking. This experiment excludes the hotspot/firewall scripts.
 - Measure all subsets, repeated generations, cold versus warm opens, resource cost and time to serve a verified fixture. Threshold recovery does not ensure service availability if the host or backing image fails. A compromised coordinator during provisioning or recovery is outside the threat model.
 
+See the [physical evidence and limitations](evidence/README.md). Run the unit suite with pytest in an isolated environment after installing requirements-lab.txt. The example uses a 32-byte secret and requires a library version supporting that length.

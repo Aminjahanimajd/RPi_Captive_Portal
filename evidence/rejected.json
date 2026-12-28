@@ -1,0 +1,32 @@
+[
+  [
+    "xor",
+    "duplicate",
+    "invalid share set"
+  ],
+  [
+    "xor",
+    "malformed",
+    "bad share length"
+  ],
+  [
+    "xor",
+    "stale",
+    "invalid share set"
+  ],
+  [
+    "shamir",
+    "duplicate",
+    "invalid share set"
+  ],
+  [
+    "shamir",
+    "malformed",
+    "bad share length"
+  ],
+  [
+    "shamir",
+    "stale",
+    "invalid share set"
+  ]
+]
