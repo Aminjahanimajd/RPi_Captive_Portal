@@ -129,3 +129,49 @@ class PortalAccess(unittest.TestCase):
         self.register()
         result = self.client.get("/api/files",headers={"X-Client-MAC":"02:00:00:00:00:03"})
         self.assertEqual(result.status_code,403)
+
+
+    def configure_pool(self, transport):
+        import time, json, hashlib
+        from read_pool import ReadPool
+        path = Path(os.environ["DATA_DIR"]) / "policy.json"
+        path.write_text(json.dumps(dict(hosts=["alpha","beta"], expires=int(time.time())+60,
+            files={"reading.txt":hashlib.sha256(b"sample").hexdigest()})))
+        pool = ReadPool(path,transport)
+        self.enterContext(patch.dict(self.app.view_functions["get_secure_file"].__wrapped__.__globals__,
+                                     READ_POOL=pool))
+        self.register()
+        return path
+
+    def test_gateway_fails_over_and_enforces_revocation(self):
+        calls = []
+        def transport(host, name):
+            calls.append(host)
+            if host == "alpha":
+                raise TimeoutError
+            return b"sample"
+        self.configure_pool(transport)
+        self.assert_access(200)
+        self.assertEqual(calls, ["alpha","beta"])
+        self.assertEqual(self.actions()[-1], "standby_read")
+        self.sign_in_admin()
+        self.admin.post(f"/admin/devices/{MAC}/revoke")
+        self.assert_access(403)
+        self.assertEqual(len(calls), 2)
+
+    def test_gateway_revocation_while_reading(self):
+        def revoke(host,name):
+            self.admin.post(f"/admin/devices/{MAC}/revoke")
+            return b"sample"
+        self.configure_pool(revoke)
+        self.sign_in_admin()
+        self.assertEqual(self.client.get("/api/files/reading.txt",headers={"X-Client-MAC":MAC}).status_code,403)
+
+    def test_gateway_rejects_bad_snapshot_and_missing_policy(self):
+        path = self.configure_pool(lambda *_: b"old")
+        self.assertEqual(self.client.get("/api/files/reading.txt",headers={"X-Client-MAC":MAC}).status_code,503)
+        self.assertEqual(self.client.get("/api/files/other",headers={"X-Client-MAC":MAC}).status_code,404)
+        path.write_text('{"hosts":["alpha","beta"],"expires":1}')
+        self.assert_access(503)
+        path.unlink()
+        self.assert_access(503)

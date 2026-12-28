@@ -53,7 +53,11 @@ DATABASE = os.environ.get("DATABASE", "/data/db/portal.db")
 NODE_ID = os.environ.get("NODE_ID", "node-1")
 NEIGHBOUR_ENV = os.environ.get("NEIGHBOR_NODES", "")
 
-VOLUME_LAB = os.getenv("PORTAL_VOLUME_LAB") == "1"
+READ_POOL = None
+if os.getenv("PORTAL_READ_POLICY"):
+    from read_pool import ReadPool
+    READ_POOL = ReadPool(os.environ["PORTAL_READ_POLICY"])
+VOLUME_LAB = READ_POOL is not None or os.getenv("PORTAL_VOLUME_LAB") == "1"
 
 
 class VolumeStatus:
@@ -518,7 +522,7 @@ def _validate_secure_file_access() -> tuple[sqlite3.Row | None, sqlite3.Row | No
     if not user["is_active"]:
         return None, None, ({"error": "User account is inactive"}, 403)
 
-    if not federation.get_status()["is_mounted"]:
+    if READ_POOL is None and not federation.get_status()["is_mounted"]:
         return None, None, ({"error": "Secure partition is not mounted"}, 503)
 
     mac = _get_client_mac(request)
@@ -557,6 +561,17 @@ def list_secure_files():
     user, device, error = _validate_secure_file_access()
     if error:
         return jsonify(error[0]), error[1]
+
+    if READ_POOL is not None:
+        try:
+            files = READ_POOL.manifest()["files"]
+        except (ValueError, OSError):
+            return jsonify(error="Snapshot unavailable"), 503
+        db = get_db()
+        _log_access(db, device["mac_address"], "catalog_list", request.remote_addr)
+        db.commit()
+        return jsonify(files=[dict(name=n, path=n, type="file", size=None)
+                              for n in sorted(files)], node_id=NODE_ID, catalog=True)
 
     remaining = 2000
 
@@ -620,6 +635,25 @@ def get_secure_file(filepath: str):
     user, device, error = _validate_secure_file_access()
     if error:
         return jsonify(error[0]), error[1]
+
+    if READ_POOL is not None:
+        from io import BytesIO
+        try:
+            content, index = READ_POOL.get(filepath)
+        except KeyError:
+            return jsonify(error="File not found"), 404
+        except (OSError, ValueError):
+            return jsonify(error="Snapshot unavailable"), 503
+        # A revocation can commit while the gateway waits on SSH.
+        _, device, error = _validate_secure_file_access()
+        if error:
+            return jsonify(error[0]), error[1]
+        db = get_db()
+        _log_access(db, device["mac_address"], "standby_read" if index else "primary_read",
+                    request.remote_addr)
+        db.commit()
+        return send_file(BytesIO(content), download_name=filepath, as_attachment=True,
+                         mimetype="application/octet-stream")
 
     # Reject any attempt to access hidden/marker files directly
     if any(part.startswith(".") for part in Path(filepath).parts):
