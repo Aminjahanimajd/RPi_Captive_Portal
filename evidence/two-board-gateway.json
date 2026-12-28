@@ -1,0 +1,30 @@
+{
+  "checks": [
+    {
+      "step": "both mounted",
+      "http": 200
+    },
+    {
+      "step": "primary closed",
+      "http": 200
+    },
+    {
+      "step": "revoked",
+      "http": 403
+    },
+    {
+      "step": "reauthorized",
+      "http": 200
+    },
+    {
+      "step": "both closed",
+      "http": 503
+    }
+  ],
+  "log": [
+    "register",
+    "primary_read",
+    "standby_read",
+    "standby_read"
+  ]
+}
